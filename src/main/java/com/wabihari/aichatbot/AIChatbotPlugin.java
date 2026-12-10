@@ -1,3 +1,4 @@
+
 package com.wabihari.aichatbot;
 
 import com.google.gson.JsonArray;
@@ -17,6 +18,8 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -181,6 +184,77 @@ public final class AIChatbotPlugin extends JavaPlugin {
         sender.sendMessage("§e/aiconfig reload");
 
         return true;
+    }
+
+    // ==========================================
+    // TAB COMPLETION
+    // ==========================================
+
+    @Override
+    public List<String> onTabComplete(
+            CommandSender sender,
+            Command command,
+            String alias,
+            String[] args
+    ) {
+
+        if (!command.getName().equalsIgnoreCase("aiconfig")) {
+            return List.of();
+        }
+
+        if (!sender.hasPermission("aichatbot.admin")) {
+            return List.of();
+        }
+
+        List<String> suggestions = new ArrayList<>();
+
+        if (args.length == 1) {
+
+            suggestions.add("ai");
+            suggestions.add("aimap");
+            suggestions.add("aimusic");
+            suggestions.add("status");
+            suggestions.add("reload");
+
+            if (sender instanceof ConsoleCommandSender) {
+                suggestions.add("groq");
+                suggestions.add("cloudflare");
+            }
+
+        } else if (args.length == 2) {
+
+            String option = args[0].toLowerCase();
+
+            switch (option) {
+
+                case "ai":
+                case "aimap":
+                case "aimusic":
+                    suggestions.add("on");
+                    suggestions.add("off");
+                    break;
+
+                case "groq":
+                    if (sender instanceof ConsoleCommandSender) {
+                        suggestions.add("setkey");
+                    }
+                    break;
+
+                case "cloudflare":
+                    if (sender instanceof ConsoleCommandSender) {
+                        suggestions.add("setkey");
+                        suggestions.add("setaccount");
+                    }
+                    break;
+            }
+        }
+
+        String current = args[args.length - 1].toLowerCase();
+
+        return suggestions.stream()
+                .filter(suggestion ->
+                        suggestion.toLowerCase().startsWith(current))
+                .toList();
     }
 
     // ==========================================
