@@ -1,35 +1,44 @@
-
 name: AIChatbotPlugin
 version: 1.2.0
 main: com.wabihari.aichatbot.AIChatbotPlugin
 api-version: '1.21'
 author: WabiHari
-description: AI chatbot with AI, AI Map generation and AI Music.
+description: AI chatbot with AI map and music generation
 
 commands:
   ai:
     description: Chat with the AI assistant.
     usage: /ai <message>
     permission: aichatbot.use
+
   aimap:
     description: Generate an AI image for a Minecraft map.
     usage: /aimap <description>
     permission: aichatbot.map
+
   aimusic:
     description: Generate AI music.
     usage: /aimusic <description>
     permission: aichatbot.music
 
+  aiconfig:
+    description: Configure AIChatbotPlugin
+    usage: /aiconfig
+    permission: aichatbot.admin
+
 permissions:
   aichatbot.use:
     description: Allows using the AI chatbot.
     default: true
+
   aichatbot.admin:
-    description: Allows reloading the AI chatbot configuration.
+    description: Allows configuring the AI chatbot.
     default: op
+
   aichatbot.map:
     description: Allows generating AI maps.
     default: true
+
   aichatbot.music:
     description: Allows generating AI music.
     default: true
