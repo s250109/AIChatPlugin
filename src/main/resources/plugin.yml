@@ -4,7 +4,7 @@ version: 1.2.0
 main: com.wabihari.aichatbot.AIChatbotPlugin
 api-version: '1.21'
 author: WabiHari
-description: AI chatbot with AI map and music generation
+description: AI chatbot with AI, AI Map generation and AI Music.
 
 commands:
   ai:
