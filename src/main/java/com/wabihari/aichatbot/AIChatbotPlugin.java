@@ -1,4 +1,3 @@
-
 package com.wabihari.aichatbot;
 
 import com.google.gson.JsonArray;
