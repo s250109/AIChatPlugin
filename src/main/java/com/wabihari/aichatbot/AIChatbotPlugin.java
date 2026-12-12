@@ -8,9 +8,9 @@ import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
-import org.bukkit.command.ConsoleCommandSender;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.Player;
+import org.bukkit.event.Listener;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.net.URI;
@@ -19,17 +19,19 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
-public final class AIChatbotPlugin extends JavaPlugin {
+public final class AIChatbotPlugin extends JavaPlugin implements Listener {
 
     private static final LegacyComponentSerializer LEGACY =
             LegacyComponentSerializer.legacyAmpersand();
 
     private final Map<UUID, Long> lastUse = new ConcurrentHashMap<>();
+    private final Map<UUID, String> pendingSecretInput = new ConcurrentHashMap<>();
 
     private HttpClient httpClient;
     private AIMapGenerator aiMapGenerator;
@@ -38,6 +40,7 @@ public final class AIChatbotPlugin extends JavaPlugin {
     @Override
     public void onEnable() {
         saveDefaultConfig();
+        getServer().getPluginManager().registerEvents(this, this);
         rebuildHttpClient();
 
         aiMapGenerator = new AIMapGenerator(this);
@@ -77,12 +80,22 @@ public final class AIChatbotPlugin extends JavaPlugin {
             sender.sendMessage("§7AI Music: " +
                     getConfig().getBoolean("aimusic.enabled", true));
             sender.sendMessage("§7Groq key: " +
-                    (getConfig().getString("ai.api-key", "").isBlank()
-                            ? "§cNot configured" : "§aConfigured"));
+                    configured("ai.api-key"));
             sender.sendMessage("§7Cloudflare token: " +
-                    (getConfig().getString(
-                            "aimap.cloudflare.api-token", "").isBlank()
-                            ? "§cNot configured" : "§aConfigured"));
+                    (isConfigured("aimap.cloudflare.api-token")
+                            || isConfigured("aimusic.cloudflare.api-token")
+                            ? "§aConfigured" : "§cNot configured"));
+            sender.sendMessage("§7Cloudflare Account ID: " +
+                    (isConfigured("aimap.cloudflare.account-id")
+                            ? "§aConfigured" : "§cNot configured"));
+            return true;
+        }
+
+        if (args.length == 1 && args[0].equalsIgnoreCase("cancel")) {
+            if (sender instanceof Player player) {
+                pendingSecretInput.remove(player.getUniqueId());
+                player.sendMessage("§eSecret input cancelled.");
+            }
             return true;
         }
 
@@ -103,39 +116,32 @@ public final class AIChatbotPlugin extends JavaPlugin {
             getConfig().set(feature + ".enabled", enabled);
             saveConfig();
 
-            sender.sendMessage("§a" + feature +
-                    " is now " + (enabled ? "enabled." : "disabled."));
+            sender.sendMessage("§a" + feature + " is now " +
+                    (enabled ? "enabled." : "disabled."));
 
             return true;
         }
 
-        // API keys: console only
-        if (args.length == 3 && args[1].equalsIgnoreCase("setkey")) {
+        // API keys: enter them in the next chat message
+        if (args.length == 2 && args[1].equalsIgnoreCase("setkey")
+                && (args[0].equalsIgnoreCase("groq")
+                || args[0].equalsIgnoreCase("cloudflare"))) {
 
-            if (!(sender instanceof ConsoleCommandSender)) {
+            if (!(sender instanceof Player player)) {
                 sender.sendMessage(
-                        "§cAPI keys can only be configured through console."
+                        "§cEnter API keys in-game or configure config.yml."
                 );
                 return true;
             }
 
-            String provider = args[0].toLowerCase();
-            String key = args[2];
+            pendingSecretInput.put(
+                    player.getUniqueId(),
+                    args[0].toLowerCase()
+            );
 
-            if (provider.equals("groq")) {
-                getConfig().set("ai.api-key", key);
-            } else if (provider.equals("cloudflare")) {
-                getConfig().set(
-                        "aimap.cloudflare.api-token", key);
-                getConfig().set(
-                        "aimusic.cloudflare.api-token", key);
-            } else {
-                sender.sendMessage("Unknown provider. Use groq or cloudflare.");
-                return true;
-            }
-
-            saveConfig();
-            sender.sendMessage("API key saved successfully!");
+            player.sendMessage("§eEnter your API key in your next chat message.");
+            player.sendMessage("§cYour message will be hidden from public chat.");
+            player.sendMessage("§cUse /aiconfig cancel to cancel.");
 
             return true;
         }
@@ -145,14 +151,12 @@ public final class AIChatbotPlugin extends JavaPlugin {
                 && args[0].equalsIgnoreCase("cloudflare")
                 && args[1].equalsIgnoreCase("setaccount")) {
 
-            if (!(sender instanceof ConsoleCommandSender)) {
-                sender.sendMessage(
-                        "§cAccount ID can only be configured through console."
-                );
+            String accountId = args[2].trim();
+
+            if (accountId.isEmpty()) {
+                sender.sendMessage("§cAccount ID cannot be empty.");
                 return true;
             }
-
-            String accountId = args[2];
 
             getConfig().set(
                     "aimap.cloudflare.account-id", accountId);
@@ -161,7 +165,36 @@ public final class AIChatbotPlugin extends JavaPlugin {
 
             saveConfig();
 
-            sender.sendMessage("Cloudflare Account ID saved!");
+            sender.sendMessage("§aCloudflare Account ID saved!");
+            return true;
+        }
+
+        // Model configuration
+        if (args.length >= 3 && args[1].equalsIgnoreCase("setmodel")) {
+
+            String model = String.join(
+                    " ",
+                    Arrays.copyOfRange(args, 2, args.length)
+            ).trim();
+
+            if (model.isEmpty()) {
+                sender.sendMessage("§cModel cannot be empty.");
+                return true;
+            }
+
+            if (args[0].equalsIgnoreCase("groq")) {
+                getConfig().set("ai.model", model);
+            } else if (args[0].equalsIgnoreCase("cloudflare")) {
+                getConfig().set("aimap.cloudflare.model", model);
+                getConfig().set("aimusic.cloudflare.model", model);
+            } else {
+                sender.sendMessage("§cUse groq or cloudflare.");
+                return true;
+            }
+
+            saveConfig();
+
+            sender.sendMessage("§aModel saved!");
             return true;
         }
 
@@ -178,12 +211,76 @@ public final class AIChatbotPlugin extends JavaPlugin {
         sender.sendMessage("§e/aiconfig ai on/off");
         sender.sendMessage("§e/aiconfig aimap on/off");
         sender.sendMessage("§e/aiconfig aimusic on/off");
-        sender.sendMessage("§e/aiconfig groq setkey <key> §7(Console)");
-        sender.sendMessage("§e/aiconfig cloudflare setkey <key> §7(Console)");
-        sender.sendMessage("§e/aiconfig cloudflare setaccount <id> §7(Console)");
+        sender.sendMessage("§e/aiconfig groq setkey");
+        sender.sendMessage("§e/aiconfig groq setmodel <model>");
+        sender.sendMessage("§e/aiconfig cloudflare setkey");
+        sender.sendMessage("§e/aiconfig cloudflare setaccount <id>");
+        sender.sendMessage("§e/aiconfig cloudflare setmodel <model>");
+        sender.sendMessage("§e/aiconfig cancel");
         sender.sendMessage("§e/aiconfig reload");
 
         return true;
+    }
+
+    private boolean isConfigured(String path) {
+        String value = getConfig().getString(path, "");
+        return value != null && !value.isBlank();
+    }
+
+    private String configured(String path) {
+        return isConfigured(path)
+                ? "§aConfigured"
+                : "§cNot configured";
+    }
+
+    // ==========================================
+    // SECRET CHAT INPUT
+    // ==========================================
+
+    @org.bukkit.event.EventHandler
+    public void onSecretChat(
+            org.bukkit.event.player.AsyncPlayerChatEvent event) {
+
+        UUID playerId = event.getPlayer().getUniqueId();
+
+        String provider = pendingSecretInput.remove(playerId);
+
+        if (provider == null) {
+            return;
+        }
+
+        event.setCancelled(true);
+
+        String secret = event.getMessage().trim();
+
+        if (secret.isEmpty()) {
+            event.getPlayer().sendMessage(
+                    "§cEmpty input. Nothing was saved."
+            );
+            return;
+        }
+
+        Bukkit.getScheduler().runTask(this, () -> {
+
+            if (provider.equals("groq")) {
+                getConfig().set("ai.api-key", secret);
+            } else {
+                getConfig().set(
+                        "aimap.cloudflare.api-token", secret);
+                getConfig().set(
+                        "aimusic.cloudflare.api-token", secret);
+            }
+
+            saveConfig();
+
+            Player player = Bukkit.getPlayer(playerId);
+
+            if (player != null) {
+                player.sendMessage(
+                        "§a" + provider + " API key saved!"
+                );
+            }
+        });
     }
 
     // ==========================================
@@ -195,14 +292,10 @@ public final class AIChatbotPlugin extends JavaPlugin {
             CommandSender sender,
             Command command,
             String alias,
-            String[] args
-    ) {
+            String[] args) {
 
-        if (!command.getName().equalsIgnoreCase("aiconfig")) {
-            return List.of();
-        }
-
-        if (!sender.hasPermission("aichatbot.admin")) {
+        if (!command.getName().equalsIgnoreCase("aiconfig")
+                || !sender.hasPermission("aichatbot.admin")) {
             return List.of();
         }
 
@@ -210,50 +303,46 @@ public final class AIChatbotPlugin extends JavaPlugin {
 
         if (args.length == 1) {
 
-            suggestions.add("ai");
-            suggestions.add("aimap");
-            suggestions.add("aimusic");
-            suggestions.add("status");
-            suggestions.add("reload");
-
-            if (sender instanceof ConsoleCommandSender) {
-                suggestions.add("groq");
-                suggestions.add("cloudflare");
-            }
+            suggestions.addAll(List.of(
+                    "ai",
+                    "aimap",
+                    "aimusic",
+                    "status",
+                    "reload",
+                    "groq",
+                    "cloudflare",
+                    "cancel"
+            ));
 
         } else if (args.length == 2) {
 
-            String option = args[0].toLowerCase();
+            switch (args[0].toLowerCase()) {
 
-            switch (option) {
+                case "ai", "aimap", "aimusic" ->
+                        suggestions.addAll(List.of("on", "off"));
 
-                case "ai":
-                case "aimap":
-                case "aimusic":
-                    suggestions.add("on");
-                    suggestions.add("off");
-                    break;
+                case "groq" ->
+                        suggestions.addAll(List.of(
+                                "setkey",
+                                "setmodel"
+                        ));
 
-                case "groq":
-                    if (sender instanceof ConsoleCommandSender) {
-                        suggestions.add("setkey");
-                    }
-                    break;
+                case "cloudflare" ->
+                        suggestions.addAll(List.of(
+                                "setkey",
+                                "setaccount",
+                                "setmodel"
+                        ));
 
-                case "cloudflare":
-                    if (sender instanceof ConsoleCommandSender) {
-                        suggestions.add("setkey");
-                        suggestions.add("setaccount");
-                    }
-                    break;
+                default -> {
+                }
             }
         }
 
         String current = args[args.length - 1].toLowerCase();
 
         return suggestions.stream()
-                .filter(suggestion ->
-                        suggestion.toLowerCase().startsWith(current))
+                .filter(s -> s.toLowerCase().startsWith(current))
                 .toList();
     }
 
@@ -266,17 +355,13 @@ public final class AIChatbotPlugin extends JavaPlugin {
             CommandSender sender,
             Command command,
             String label,
-            String[] args
-    ) {
+            String[] args) {
 
         if (command.getName().equalsIgnoreCase("aiconfig")) {
             return handleAIConfig(sender, args);
         }
 
-        // ======================================
         // AIMUSIC
-        // ======================================
-
         if (command.getName().equalsIgnoreCase("aimusic")) {
 
             if (!sender.hasPermission("aichatbot.music")) {
@@ -285,31 +370,41 @@ public final class AIChatbotPlugin extends JavaPlugin {
             }
 
             if (!(sender instanceof Player player)) {
-                sender.sendMessage("This command can only be used in-game.");
+                sender.sendMessage(
+                        "This command can only be used in-game."
+                );
                 return true;
             }
 
             if (!getConfig().getBoolean("aimusic.enabled", true)) {
-                player.sendMessage("§cMusic generation is disabled.");
+                player.sendMessage(
+                        "§cMusic generation is disabled."
+                );
                 return true;
             }
 
             if (args.length == 0) {
-                player.sendMessage("§eUsage: /aimusic <description>");
+                player.sendMessage(
+                        "§eUsage: /aimusic <description>"
+                );
                 return true;
             }
 
             int cooldown = Math.max(
                     0,
-                    getConfig().getInt("aimusic.cooldown-seconds", 60)
+                    getConfig().getInt(
+                            "aimusic.cooldown-seconds", 60
+                    )
             );
 
             long now = System.currentTimeMillis();
+
             long previous = lastUse.getOrDefault(
                     player.getUniqueId(), 0L
             );
 
-            long remaining = cooldown - ((now - previous) / 1000L);
+            long remaining = cooldown -
+                    ((now - previous) / 1000L);
 
             if (remaining > 0) {
                 player.sendMessage(
@@ -331,10 +426,7 @@ public final class AIChatbotPlugin extends JavaPlugin {
             return true;
         }
 
-        // ======================================
         // AIMAP
-        // ======================================
-
         if (command.getName().equalsIgnoreCase("aimap")) {
 
             if (!sender.hasPermission("aichatbot.map")) {
@@ -343,17 +435,23 @@ public final class AIChatbotPlugin extends JavaPlugin {
             }
 
             if (!(sender instanceof Player player)) {
-                sender.sendMessage("This command can only be used in-game.");
+                sender.sendMessage(
+                        "This command can only be used in-game."
+                );
                 return true;
             }
 
             if (!getConfig().getBoolean("aimap.enabled", true)) {
-                player.sendMessage("§cAI Map generation is disabled.");
+                player.sendMessage(
+                        "§cAI Map generation is disabled."
+                );
                 return true;
             }
 
             if (args.length == 0) {
-                player.sendMessage("§eUsage: /aimap <description>");
+                player.sendMessage(
+                        "§eUsage: /aimap <description>"
+                );
                 return true;
             }
 
@@ -367,10 +465,7 @@ public final class AIChatbotPlugin extends JavaPlugin {
             return true;
         }
 
-        // ======================================
         // AI CHAT
-        // ======================================
-
         if (command.getName().equalsIgnoreCase("ai")) {
 
             if (args.length == 1
@@ -380,7 +475,9 @@ public final class AIChatbotPlugin extends JavaPlugin {
                 reloadConfig();
                 rebuildHttpClient();
 
-                sender.sendMessage("§aConfiguration reloaded!");
+                sender.sendMessage(
+                        "§aConfiguration reloaded!"
+                );
                 return true;
             }
 
@@ -394,7 +491,9 @@ public final class AIChatbotPlugin extends JavaPlugin {
             }
 
             if (!getConfig().getBoolean("ai.enabled", true)) {
-                sender.sendMessage("§cAI Chat is disabled.");
+                sender.sendMessage(
+                        "§cAI Chat is disabled."
+                );
                 return true;
             }
 
@@ -408,13 +507,17 @@ public final class AIChatbotPlugin extends JavaPlugin {
             }
 
             if (!(sender instanceof Player player)) {
-                sender.sendMessage("This command can only be used in-game.");
+                sender.sendMessage(
+                        "This command can only be used in-game."
+                );
                 return true;
             }
 
             int cooldown = Math.max(
                     0,
-                    getConfig().getInt("ai.cooldown-seconds", 3)
+                    getConfig().getInt(
+                            "ai.cooldown-seconds", 3
+                    )
             );
 
             long now = System.currentTimeMillis();
@@ -423,7 +526,8 @@ public final class AIChatbotPlugin extends JavaPlugin {
                     player.getUniqueId(), 0L
             );
 
-            long remaining = cooldown - ((now - previous) / 1000L);
+            long remaining = cooldown -
+                    ((now - previous) / 1000L);
 
             if (remaining > 0) {
                 sendConfigured(
@@ -468,8 +572,7 @@ public final class AIChatbotPlugin extends JavaPlugin {
     private void askOllama(
             UUID playerId,
             String playerName,
-            String prompt
-    ) {
+            String prompt) {
 
         try {
             FileConfiguration config = getConfig();
@@ -498,7 +601,9 @@ public final class AIChatbotPlugin extends JavaPlugin {
 
             body.addProperty("model", model);
             body.addProperty("stream", false);
-            body.addProperty("max_completion_tokens", maxTokens);
+            body.addProperty(
+                    "max_completion_tokens", maxTokens
+            );
 
             JsonArray messages = new JsonArray();
 
@@ -520,14 +625,21 @@ public final class AIChatbotPlugin extends JavaPlugin {
 
             int timeout = Math.max(
                     5,
-                    config.getInt("ai.request-timeout-seconds", 30)
+                    config.getInt(
+                            "ai.request-timeout-seconds", 30
+                    )
             );
 
             HttpRequest.Builder requestBuilder =
                     HttpRequest.newBuilder()
-                            .uri(URI.create(baseUrl + "/chat/completions"))
+                            .uri(URI.create(
+                                    baseUrl + "/chat/completions"
+                            ))
                             .timeout(Duration.ofSeconds(timeout))
-                            .header("Content-Type", "application/json")
+                            .header(
+                                    "Content-Type",
+                                    "application/json"
+                            )
                             .POST(
                                     HttpRequest.BodyPublishers.ofString(
                                             body.toString()
@@ -579,9 +691,11 @@ public final class AIChatbotPlugin extends JavaPlugin {
             String finalAnswer = answer;
 
             Bukkit.getScheduler().runTask(this, () -> {
+
                 Player player = Bukkit.getPlayer(playerId);
 
                 if (player != null && player.isOnline()) {
+
                     String prefix = getConfig().getString(
                             "messages.prefix",
                             "&8[&bAI&8] &r"
@@ -634,8 +748,8 @@ public final class AIChatbotPlugin extends JavaPlugin {
     private void sendConfigured(
             CommandSender sender,
             String path,
-            String fallback
-    ) {
+            String fallback) {
+
         sender.sendMessage(
                 LEGACY.deserialize(
                         getConfig().getString(path, fallback)
@@ -648,8 +762,8 @@ public final class AIChatbotPlugin extends JavaPlugin {
             String path,
             String fallback,
             String placeholder,
-            String value
-    ) {
+            String value) {
+
         sender.sendMessage(
                 LEGACY.deserialize(
                         getConfig()
